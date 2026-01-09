@@ -1050,3 +1050,78 @@ extern FLAC__bool FLAC__bitreader_is_consumed_byte_aligned(const FLAC__BitReader
 extern uint32_t FLAC__bitreader_bits_left_for_byte_alignment(const FLAC__BitReader *br);
 extern uint32_t FLAC__bitreader_get_input_bits_unconsumed(const FLAC__BitReader *br);
 extern FLAC__bool FLAC__bitreader_read_uint32_little_endian(FLAC__BitReader *br, FLAC__uint32 *val);
+
+uint32_t FLAC__bitreader_state_buffer_size(const FLAC__BitReader *br)
+{
+	if(!br)
+		return 0;
+	if(br->capacity == 0)
+		return 0;
+	return br->capacity * FLAC__BYTES_PER_WORD;
+}
+
+FLAC__bool FLAC__bitreader_save_state(const FLAC__BitReader *br,
+                                      FLAC__BitReaderState *state,
+                                      FLAC__byte *buffer,
+                                      uint32_t bufferBytes)
+{
+	uint32_t need;
+
+	if(!br || !state || !buffer)
+		return false;
+	need = FLAC__bitreader_state_buffer_size(br);
+	if(need == 0 || bufferBytes < need)
+		return false;
+
+	state->capacity = br->capacity;
+	state->words = br->words;
+	state->bytes = br->bytes;
+	state->consumed_words = br->consumed_words;
+	state->consumed_bits = br->consumed_bits;
+	state->read_crc16 = br->read_crc16;
+	state->crc16_offset = br->crc16_offset;
+	state->crc16_align = br->crc16_align;
+	state->read_limit_set = br->read_limit_set;
+	state->read_limit = br->read_limit;
+	state->last_seen_framesync = br->last_seen_framesync;
+
+	memcpy(buffer, br->buffer, need);
+	return true;
+}
+
+FLAC__bool FLAC__bitreader_load_state(FLAC__BitReader *br,
+                                      const FLAC__BitReaderState *state,
+                                      const FLAC__byte *buffer,
+                                      uint32_t bufferBytes)
+{
+	uint32_t need;
+
+	if(!br || !state || !buffer)
+		return false;
+	if(state->capacity == 0)
+		return false;
+	need = state->capacity * FLAC__BYTES_PER_WORD;
+	if(bufferBytes < need)
+		return false;
+
+	if(br->capacity < state->capacity || br->buffer == NULL) {
+		brword *new_buffer = (brword *)realloc(br->buffer, sizeof(brword) * state->capacity);
+		if(new_buffer == NULL)
+			return false;
+		br->buffer = new_buffer;
+		br->capacity = state->capacity;
+	}
+
+	memcpy(br->buffer, buffer, need);
+	br->words = state->words;
+	br->bytes = state->bytes;
+	br->consumed_words = state->consumed_words;
+	br->consumed_bits = state->consumed_bits;
+	br->read_crc16 = state->read_crc16;
+	br->crc16_offset = state->crc16_offset;
+	br->crc16_align = state->crc16_align;
+	br->read_limit_set = state->read_limit_set;
+	br->read_limit = state->read_limit;
+	br->last_seen_framesync = state->last_seen_framesync;
+	return true;
+}

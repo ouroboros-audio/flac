@@ -67,6 +67,37 @@ FLAC_API int FLAC_API_SUPPORTS_OGG_FLAC = FLAC__HAS_OGG;
 
 static const FLAC__byte ID3V2_TAG_[3] = { 'I', 'D', '3' };
 
+#define FLAC__STREAM_DECODER_STATE_MAGIC 0x464C5344u /* "FLSD" */
+#define FLAC__STREAM_DECODER_STATE_VERSION 1u
+
+typedef struct FLAC__StreamDecoderStateHeader {
+	FLAC__uint32 magic;
+	FLAC__uint32 version;
+	FLAC__uint64 stream_offset;
+	FLAC__uint32 state;
+	FLAC__uint32 channels;
+	FLAC__uint32 channel_assignment;
+	FLAC__uint32 bits_per_sample;
+	FLAC__uint32 sample_rate;
+	FLAC__uint32 blocksize;
+	FLAC__uint32 fixed_block_size;
+	FLAC__uint32 next_fixed_block_size;
+	FLAC__uint64 samples_decoded;
+	FLAC__uint32 cached;
+	FLAC__byte header_warmup[2];
+	FLAC__byte lookahead;
+	FLAC__byte pad0;
+	FLAC__uint64 last_seen_framesync;
+	FLAC__uint64 first_frame_offset;
+	FLAC__uint32 last_frame_is_set;
+	FLAC__FrameHeader last_frame_header;
+	FLAC__uint32 error_has_been_sent;
+	FLAC__uint32 unparseable_frame_count;
+	FLAC__uint32 got_a_frame;
+	FLAC__BitReaderState bitreader;
+	FLAC__uint32 bitreader_buffer_bytes;
+} FLAC__StreamDecoderStateHeader;
+
 /***********************************************************************
  *
  * Private class method prototypes
@@ -924,6 +955,185 @@ FLAC_API FLAC__bool FLAC__stream_decoder_get_decode_position(const FLAC__StreamD
 FLAC_API const void *FLAC__stream_decoder_get_client_data(FLAC__StreamDecoder *decoder)
 {
 	return decoder->private_->client_data;
+}
+
+FLAC_API size_t FLAC__stream_decoder_state_size(const FLAC__StreamDecoder *decoder)
+{
+	uint32_t bitreader_bytes;
+
+	if(0 == decoder || 0 == decoder->private_ || 0 == decoder->protected_)
+		return 0;
+#if FLAC__HAS_OGG
+	if(decoder->private_->is_ogg)
+		return 0;
+#endif
+	if(0 == decoder->private_->input)
+		return 0;
+	bitreader_bytes = FLAC__bitreader_state_buffer_size(decoder->private_->input);
+	if(bitreader_bytes == 0)
+		return 0;
+	return sizeof(FLAC__StreamDecoderStateHeader) + (size_t)bitreader_bytes;
+}
+
+FLAC_API FLAC__bool FLAC__stream_decoder_save_state(const FLAC__StreamDecoder *decoder,
+                                                    void *buffer,
+                                                    size_t buffer_size,
+                                                    size_t *bytes_written)
+{
+	FLAC__StreamDecoderStateHeader header;
+	FLAC__BitReaderState br_state;
+	FLAC__uint64 stream_offset = 0;
+	FLAC__byte *buffer_bytes = (FLAC__byte *)buffer;
+	FLAC__byte *bitreader_dst;
+	uint32_t bitreader_bytes;
+	size_t required;
+
+	if(0 == decoder || 0 == buffer || 0 == bytes_written)
+		return false;
+	if(0 == decoder->private_ || 0 == decoder->protected_)
+		return false;
+#if FLAC__HAS_OGG
+	if(decoder->private_->is_ogg)
+		return false;
+#endif
+	if(0 == decoder->private_->input)
+		return false;
+	if(decoder->protected_->state != FLAC__STREAM_DECODER_SEARCH_FOR_FRAME_SYNC)
+		return false;
+	if(decoder->private_->is_seeking || decoder->private_->is_indexing)
+		return false;
+	if(decoder->protected_->md5_checking || decoder->private_->do_md5_checking)
+		return false;
+	if(0 == decoder->private_->tell_callback)
+		return false;
+	if(decoder->private_->tell_callback(decoder, &stream_offset, decoder->private_->client_data) != FLAC__STREAM_DECODER_TELL_STATUS_OK)
+		return false;
+
+	bitreader_bytes = FLAC__bitreader_state_buffer_size(decoder->private_->input);
+	if(bitreader_bytes == 0)
+		return false;
+	required = sizeof(FLAC__StreamDecoderStateHeader) + (size_t)bitreader_bytes;
+	if(buffer_size < required)
+		return false;
+
+	bitreader_dst = buffer_bytes + sizeof(FLAC__StreamDecoderStateHeader);
+	if(!FLAC__bitreader_save_state(decoder->private_->input, &br_state, bitreader_dst, bitreader_bytes))
+		return false;
+
+	memset(&header, 0, sizeof(header));
+	header.magic = FLAC__STREAM_DECODER_STATE_MAGIC;
+	header.version = FLAC__STREAM_DECODER_STATE_VERSION;
+	header.stream_offset = stream_offset;
+	header.state = (FLAC__uint32)decoder->protected_->state;
+	header.channels = decoder->protected_->channels;
+	header.channel_assignment = (FLAC__uint32)decoder->protected_->channel_assignment;
+	header.bits_per_sample = decoder->protected_->bits_per_sample;
+	header.sample_rate = decoder->protected_->sample_rate;
+	header.blocksize = decoder->protected_->blocksize;
+	header.fixed_block_size = decoder->private_->fixed_block_size;
+	header.next_fixed_block_size = decoder->private_->next_fixed_block_size;
+	header.samples_decoded = decoder->private_->samples_decoded;
+	header.cached = decoder->private_->cached ? 1u : 0u;
+	header.header_warmup[0] = decoder->private_->header_warmup[0];
+	header.header_warmup[1] = decoder->private_->header_warmup[1];
+	header.lookahead = decoder->private_->lookahead;
+	header.last_seen_framesync = decoder->private_->last_seen_framesync;
+	header.first_frame_offset = decoder->private_->first_frame_offset;
+	header.last_frame_is_set = decoder->private_->last_frame_is_set ? 1u : 0u;
+	if(decoder->private_->last_frame_is_set)
+		header.last_frame_header = decoder->private_->last_frame.header;
+	header.error_has_been_sent = decoder->private_->error_has_been_sent ? 1u : 0u;
+	header.unparseable_frame_count = decoder->private_->unparseable_frame_count;
+	header.got_a_frame = decoder->private_->got_a_frame ? 1u : 0u;
+	header.bitreader = br_state;
+	header.bitreader_buffer_bytes = bitreader_bytes;
+
+	memcpy(buffer_bytes, &header, sizeof(header));
+	*bytes_written = required;
+	return true;
+}
+
+FLAC_API FLAC__bool FLAC__stream_decoder_load_state(FLAC__StreamDecoder *decoder,
+                                                    const void *buffer,
+                                                    size_t buffer_size)
+{
+#define STATE_LOAD_FAIL(msg) do { (void)(msg); return false; } while(0)
+	const FLAC__byte *buffer_bytes = (const FLAC__byte *)buffer;
+	FLAC__StreamDecoderStateHeader header;
+	const FLAC__byte *bitreader_src;
+	size_t required;
+
+	if(0 == decoder || 0 == buffer)
+		STATE_LOAD_FAIL("null decoder or buffer");
+	if(0 == decoder->private_ || 0 == decoder->protected_)
+		STATE_LOAD_FAIL("missing private/protected");
+#if FLAC__HAS_OGG
+	if(decoder->private_->is_ogg)
+		STATE_LOAD_FAIL("ogg stream unsupported");
+#endif
+	if(0 == decoder->private_->input)
+		STATE_LOAD_FAIL("missing bitreader");
+	if(decoder->private_->is_seeking || decoder->private_->is_indexing)
+		STATE_LOAD_FAIL("decoder busy (seeking/indexing)");
+	if(buffer_size < sizeof(FLAC__StreamDecoderStateHeader))
+		STATE_LOAD_FAIL("buffer too small for header");
+
+	memcpy(&header, buffer_bytes, sizeof(FLAC__StreamDecoderStateHeader));
+	if(header.magic != FLAC__STREAM_DECODER_STATE_MAGIC || header.version != FLAC__STREAM_DECODER_STATE_VERSION)
+		STATE_LOAD_FAIL("magic/version mismatch");
+	if(header.state != FLAC__STREAM_DECODER_SEARCH_FOR_FRAME_SYNC)
+		STATE_LOAD_FAIL("state not SEARCH_FOR_FRAME_SYNC");
+	if(header.bitreader_buffer_bytes == 0)
+		STATE_LOAD_FAIL("bitreader buffer size is zero");
+	required = sizeof(FLAC__StreamDecoderStateHeader) + (size_t)header.bitreader_buffer_bytes;
+	if(buffer_size < required)
+		STATE_LOAD_FAIL("buffer smaller than required");
+
+	if(decoder->protected_->channels != 0 ||
+	   decoder->protected_->bits_per_sample != 0 ||
+	   decoder->protected_->sample_rate != 0) {
+		if(decoder->protected_->channels != header.channels ||
+		   decoder->protected_->bits_per_sample != header.bits_per_sample ||
+		   decoder->protected_->sample_rate != header.sample_rate) {
+			return false;
+		}
+	}
+
+	if(0 == decoder->private_->seek_callback)
+		STATE_LOAD_FAIL("missing seek callback");
+	if(decoder->private_->seek_callback(decoder, header.stream_offset, decoder->private_->client_data) != FLAC__STREAM_DECODER_SEEK_STATUS_OK)
+		STATE_LOAD_FAIL("seek callback failed");
+
+	bitreader_src = buffer_bytes + sizeof(FLAC__StreamDecoderStateHeader);
+	if(!FLAC__bitreader_load_state(decoder->private_->input, &header.bitreader, bitreader_src, header.bitreader_buffer_bytes))
+		STATE_LOAD_FAIL("bitreader load failed");
+
+	decoder->protected_->state = (FLAC__StreamDecoderState)header.state;
+	decoder->protected_->channels = header.channels;
+	decoder->protected_->channel_assignment = (FLAC__ChannelAssignment)header.channel_assignment;
+	decoder->protected_->bits_per_sample = header.bits_per_sample;
+	decoder->protected_->sample_rate = header.sample_rate;
+	decoder->protected_->blocksize = header.blocksize;
+	decoder->protected_->md5_checking = false;
+
+	decoder->private_->fixed_block_size = header.fixed_block_size;
+	decoder->private_->next_fixed_block_size = header.next_fixed_block_size;
+	decoder->private_->samples_decoded = header.samples_decoded;
+	decoder->private_->cached = header.cached ? true : false;
+	decoder->private_->header_warmup[0] = header.header_warmup[0];
+	decoder->private_->header_warmup[1] = header.header_warmup[1];
+	decoder->private_->lookahead = header.lookahead;
+	decoder->private_->last_seen_framesync = header.last_seen_framesync;
+	decoder->private_->first_frame_offset = header.first_frame_offset;
+	decoder->private_->last_frame_is_set = header.last_frame_is_set ? true : false;
+	if(decoder->private_->last_frame_is_set)
+		decoder->private_->last_frame.header = header.last_frame_header;
+	decoder->private_->error_has_been_sent = header.error_has_been_sent ? true : false;
+	decoder->private_->unparseable_frame_count = header.unparseable_frame_count;
+	decoder->private_->got_a_frame = header.got_a_frame ? true : false;
+	decoder->private_->do_md5_checking = false;
+#undef STATE_LOAD_FAIL
+	return true;
 }
 
 FLAC_API FLAC__bool FLAC__stream_decoder_flush(FLAC__StreamDecoder *decoder)

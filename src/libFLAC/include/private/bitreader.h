@@ -98,4 +98,28 @@ FLAC__bool FLAC__bitreader_read_golomb_unsigned(FLAC__BitReader *br, uint32_t *v
 #endif
 FLAC__bool FLAC__bitreader_read_utf8_uint32(FLAC__BitReader *br, FLAC__uint32 *val, FLAC__byte *raw, uint32_t *rawlen);
 FLAC__bool FLAC__bitreader_read_utf8_uint64(FLAC__BitReader *br, FLAC__uint64 *val, FLAC__byte *raw, uint32_t *rawlen);
+
+typedef struct FLAC__BitReaderState {
+	uint32_t capacity; /* in words */
+	uint32_t words; /* # of completed words in buffer */
+	uint32_t bytes; /* # of bytes in incomplete word at buffer[words] */
+	uint32_t consumed_words;
+	uint32_t consumed_bits;
+	uint32_t read_crc16;
+	uint32_t crc16_offset;
+	uint32_t crc16_align;
+	FLAC__bool read_limit_set;
+	uint32_t read_limit;
+	uint32_t last_seen_framesync; /* bits from front of buffer */
+} FLAC__BitReaderState;
+
+uint32_t FLAC__bitreader_state_buffer_size(const FLAC__BitReader *br);
+FLAC__bool FLAC__bitreader_save_state(const FLAC__BitReader *br,
+                                      FLAC__BitReaderState *state,
+                                      FLAC__byte *buffer,
+                                      uint32_t bufferBytes);
+FLAC__bool FLAC__bitreader_load_state(FLAC__BitReader *br,
+                                      const FLAC__BitReaderState *state,
+                                      const FLAC__byte *buffer,
+                                      uint32_t bufferBytes);
 #endif

@@ -1112,6 +1112,16 @@ FLAC_API FLAC__bool FLAC__stream_decoder_get_decode_position(const FLAC__StreamD
  */
 FLAC_API const void *FLAC__stream_decoder_get_client_data(FLAC__StreamDecoder *decoder);
 
+/* Save/restore decoder state for shared-head resume. */
+FLAC_API size_t FLAC__stream_decoder_state_size(const FLAC__StreamDecoder *decoder);
+FLAC_API FLAC__bool FLAC__stream_decoder_save_state(const FLAC__StreamDecoder *decoder,
+                                                    void *buffer,
+                                                    size_t buffer_size,
+                                                    size_t *bytes_written);
+FLAC_API FLAC__bool FLAC__stream_decoder_load_state(FLAC__StreamDecoder *decoder,
+                                                    const void *buffer,
+                                                    size_t buffer_size);
+
 #define FLAC__STREAM_DECODER_GET_LINK_LENGTHS_INVALID -1
 #define FLAC__STREAM_DECODER_GET_LINK_LENGTHS_NOT_INDEXED -2
 #define FLAC__STREAM_DECODER_GET_LINK_LENGTHS_MEMORY_ALLOCATION_ERROR -3
